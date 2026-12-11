@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Feb3 data and models (kept in Google Drive)
+data/
+raw/
+models/
+*.jsonl
