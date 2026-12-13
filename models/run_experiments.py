@@ -1,0 +1,124 @@
+import json, random, re, sys, warnings
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from feb3_eval import load, temporal_split, rank_metrics, mcnemar, ROOT
+from baselines import tfidf_scores
+from feature_matcher import FeatureMatcher
+
+warnings.filterwarnings("ignore", message=".*encountered in matmul")
+OUT = ROOT / "results"
+TEST_SETS = {"generated": "episodes_test_user.jsonl", "real": "episodes_real.jsonl"}
+KS, DRAWS = [1, 2, 3], 20
+
+
+def norm_last_line(e):
+    lines = [l.strip() for l in e["error_output"].splitlines() if l.strip() not in ("", "#", "%", "$")]
+    if not lines:
+        return ""
+    line = re.sub(r"^bash: line \d+:\s+\d+\s+", "", lines[-1])
+    line = re.sub(r"\s{2,}\./\S+$", "", line)
+    line = re.sub(r"\S+\.(c|cpp|cu|py|h)\b(:\d+)*", "FILE", line)
+    return re.sub(r"0x[0-9a-fA-F]+|\b\d+\b", "N", line)
+
+
+def lookalike_mask(eps, queries):
+    causes = defaultdict(set)
+    for e in eps:
+        causes[norm_last_line(e)].add(e["root_cause"])
+    return np.array([len(causes[norm_last_line(q)]) > 1 for q in queries])
+
+
+def draw_history(pool, k, seed):
+    rng = random.Random(seed)
+    by_cause = defaultdict(list)
+    for e in pool:
+        by_cause[e["root_cause"]].append(e)
+    return [e for c in sorted(by_cause) for e in rng.sample(by_cause[c], min(k, len(by_cause[c])))]
+
+
+def main():
+    train = [e for e in load("episodes_train_dev.jsonl") if e["split"] == "train"]
+    models = {
+        "B1 TF-IDF (error)": lambda h, q: tfidf_scores(h, q, "error"),
+        "B2 TF-IDF (error+code)": lambda h, q: tfidf_scores(h, q, "error+code"),
+    }
+    for name, kw in [("F logreg", dict(model="logreg")), ("F logreg, random negs", dict(model="logreg", hard=False)),
+                     ("F random forest", dict(model="forest")), ("F gradient boosting", dict(model="gbm"))]:
+        fm = FeatureMatcher(**kw).fit(train)
+        models[name] = fm.scores
+        print(f"trained {name}: {fm.weights()}")
+
+    results, draws_log = [], {}
+    for set_name, fname in TEST_SETS.items():
+        eps = load(fname)
+        pool, queries = temporal_split(eps)
+        pool_causes = {e["root_cause"] for e in pool}
+        dropped = sum(q["root_cause"] not in pool_causes for q in queries)
+        queries = [q for q in queries if q["root_cause"] in pool_causes]
+        look = lookalike_mask(eps, queries)
+        print(f"{set_name}: {len(pool)} in history pool, {len(queries)} queries "
+              f"({dropped} dropped: bug never seen before), {int(look.sum())} look-alike")
+        for k in KS:
+            per_model = defaultdict(list)
+            first_draw = {}
+            for d in range(DRAWS):
+                hist = draw_history(pool, k, seed=1000 * k + d)
+                draws_log[f"{set_name}/k{k}/d{d}"] = [h["id"] for h in hist]
+                for mname, score_fn in models.items():
+                    S = score_fn(hist, queries)
+                    assert not np.isnan(S).any(), f"NaN scores from {mname}"
+                    m, correct = rank_metrics(S, queries, hist)
+                    m["lookalike_top1"] = float(correct[look].mean()) if look.any() else None
+                    per_model[mname].append(m)
+                    if d == 0:
+                        first_draw[mname] = correct
+            for mname, runs in per_model.items():
+                row = dict(test_set=set_name, k=k, model=mname, n_queries=len(queries), n_lookalike=int(look.sum()))
+                for key in ["top1", "recall@3", "mrr", "lookalike_top1"]:
+                    vals = [r[key] for r in runs if r[key] is not None]
+                    row[key], row[key + "_sd"] = float(np.mean(vals)), float(np.std(vals))
+                row["mcnemar_vs_B1"] = mcnemar(first_draw["B1 TF-IDF (error)"], first_draw[mname])
+                row["mcnemar_vs_B2"] = mcnemar(first_draw["B2 TF-IDF (error+code)"], first_draw[mname])
+                results.append(row)
+                print(f"{set_name:9s} k={k} {mname:24s} top1={row['top1']:.3f}±{row['top1_sd']:.3f} "
+                      f"R@3={row['recall@3']:.3f} MRR={row['mrr']:.3f} lookalike={row['lookalike_top1']:.3f} "
+                      f"| vs B1 p={row['mcnemar_vs_B1']['p']:.2g}")
+
+    OUT.mkdir(exist_ok=True)
+    json.dump(results, open(OUT / "matching_results.json", "w"), indent=1, default=float)
+    json.dump(draws_log, open(OUT / "draws.json", "w"))
+    plot(results)
+
+
+def plot(results):
+    fig_dir = OUT / "figures"; fig_dir.mkdir(parents=True, exist_ok=True)
+    show = ["B1 TF-IDF (error)", "B2 TF-IDF (error+code)", "F logreg", "F gradient boosting"]
+    colors = {"B1 TF-IDF (error)": "#b8b8b8", "B2 TF-IDF (error+code)": "#7a7a7a",
+              "F logreg": "#257de0", "F gradient boosting": "#f47230"}
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.6), sharey=True)
+    for ax, set_name in zip(axes, TEST_SETS):
+        for mname in show:
+            rows = [r for r in results if r["test_set"] == set_name and r["model"] == mname]
+            ks = [r["k"] for r in rows]
+            ax.errorbar(ks, [100 * r["top1"] for r in rows], yerr=[100 * r["top1_sd"] for r in rows],
+                        marker="o", ms=6, lw=2, capsize=3, color=colors[mname], label=mname)
+        ax.axhline(70, color="#999999", ls="--", lw=1)
+        ax.text(KS[-1], 71, "target 70%", ha="right", va="bottom", fontsize=8, color="#666666")
+        ax.set_ylim(50, 101); ax.set_xticks(KS); ax.set_xlabel("Past episodes per root cause in history (k)")
+        ax.set_title(f"{set_name} test set", loc="left", fontsize=10)
+        ax.grid(axis="y", color="#e6e6e6"); ax.spines[["top", "right"]].set_visible(False)
+    axes[0].set_ylabel("Top-1 accuracy (%)")
+    axes[1].legend(frameon=False, fontsize=8, loc="lower right")
+    fig.suptitle("Top-1 accuracy vs. history size (mean ± sd over 20 draws)", x=0.01, y=1.04, ha="left", fontsize=11)
+    fig.savefig(fig_dir / "top1_vs_k.png", dpi=150, bbox_inches="tight"); plt.close(fig)
+
+
+if __name__ == "__main__":
+    main()
