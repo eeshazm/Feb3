@@ -28,7 +28,7 @@ ERROR_TYPES = [
     ("fpe",                  r"Floating point exception|SIGFPE|division by zero"),
     ("abort",                r"Aborted|\babort\b|IOT instruction|SIGABRT"),
     ("bus_error",            r"bus error|SIGBUS"),
-    ("trace_trap",           r"trace trap|SIGTRAP"),
+    ("trace_trap",           r"trace trap|Trace/BPT trap|SIGTRAP"),
     ("gdb_bad_access",       r"Cannot access memory at address"),
     ("cuda_error",           r"CUDA error|illegal memory access|cudaError"),
     ("linker_undefined_ref", r"undefined reference|unresolved external"),
