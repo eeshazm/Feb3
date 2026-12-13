@@ -14,7 +14,8 @@ FIG = OUT / "figures"
 DATASETS = [("Stack Overflow (train)", "so_episodes.jsonl"),
             ("Generated: training dev", "episodes_train_dev.jsonl"),
             ("Generated: test user", "episodes_test_user.jsonl"),
-            ("Real replay, macOS (test)", "episodes_real.jsonl")]
+            ("Real replay, macOS (test)", "episodes_real.jsonl"),
+            ("SO duplicates (test)", "so_dup_test.jsonl")]
 CATS = [("c_memory", "C memory"), ("c_build_arith", "C build / arithmetic"),
         ("py_runtime", "Python runtime"), ("py_env", "Python environment"), ("other", "Other")]
 COLORS = {"c_memory": "#257de0", "c_build_arith": "#f47230", "py_runtime": "#00b894",

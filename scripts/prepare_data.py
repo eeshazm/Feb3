@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scraper"))
-from scrape_stackoverflow import get_error_type, CATEGORY
+from scrape_stackoverflow import get_error_type, get_lang, CATEGORY
 
 RAW, OUT = ROOT / "data" / "raw", ROOT / "data" / "processed"
 LANGS = ("c", "cpp", "cuda", "python")
@@ -69,6 +69,36 @@ def process_so():
     write(OUT / "so_pairs.jsonl", pairs)
     return eps, dict(dropped), pairs, dict(pdrop)
 
+def so_as_episode(eid, cause, lang, title, error, code, text, fix_desc="", fix_code="", role="query"):
+    err = error if len((error or "").strip()) >= 15 else f"{title}\n{text}"
+    ext = ".py" if lang == "python" else ".c"
+    return tag(dict(id=eid, source="so_duplicates", role=role, developer=None, lang=lang, cmd="", exit_code=None,
+                    error_output=scrub(err)[:3000], code={f"snippet{ext}": scrub(code)[:3000]}, recent_cmds=[],
+                    repo=None, branch=None, fix_desc=fix_desc, fix_code=fix_code, root_cause=cause,
+                    has_error_block=len((error or "").strip()) >= 15, timestamp="", split="test"))
+
+
+def process_so_dup(split, require_error_block):
+    origs = {o["id"]: o for o in read(RAW / "so_originals.jsonl")}
+    pairs = [p for p in read(RAW / "so_duplicate_pairs.jsonl") if split_of(p["orig_id"]) == split and p["orig_id"] in origs]
+    drop = Counter()
+    queries, seen = [], set()
+    for p in pairs:
+        o = origs[p["orig_id"]]
+        if o["lang"] not in LANGS: drop["out_of_scope_lang"] += 1; continue
+        if require_error_block and len((p["dup_error_text"] or "").strip()) < 15:
+            drop["query_without_error_block"] += 1; continue
+        if p["dup_id"] in seen: drop["duplicate_query"] += 1; continue
+        seen.add(p["dup_id"])
+        queries.append(so_as_episode(f"sodup{p['dup_id']}", f"so{p['orig_id']}", get_lang([p["tag"]], ""), p["dup_title"],
+                                     p["dup_error_text"], p["dup_code"], p["dup_text"]))
+    used = {q["root_cause"] for q in queries}
+    history = [so_as_episode(f"so{o['id']}", f"so{o['id']}", o["lang"], o["title"], o["error_text"], o["code"],
+                             o["question_text"], o["fix_text"], o["fix_code"], role="history")
+               for o in origs.values() if split_of(o["id"]) == split and o["lang"] in LANGS]
+    name = "so_dup_test.jsonl" if split == "val" else "so_dup_train.jsonl"
+    write(OUT / name, history + queries)
+    return history, queries, dict(drop), len(used)
 
 def process_episodes(name, source, val_frac=0.0):
     path = OUT / name
@@ -88,9 +118,15 @@ def main():
     train = process_episodes("episodes_train_dev.jsonl", "generated_train", val_frac=0.2)
     test = process_episodes("episodes_test_user.jsonl", "generated_test")
     real = process_episodes("episodes_real.jsonl", "replay")
+    so_hist, so_q, so_drop2, n_used = process_so_dup("val", require_error_block=True)
+    tr_hist, tr_q, tr_drop, _ = process_so_dup("train", require_error_block=False)
+    print(f"so_dup_train: {len(tr_q)} duplicate questions, {len(tr_hist)} originals, dropped {tr_drop}")
     print(f"so_episodes: {len(so)} kept, dropped {so_drop}")
     print(f"  split {dict(Counter(e['split'] for e in so))}")
     print(f"so_pairs: {len(pairs)} kept, dropped {p_drop}, split {dict(Counter(p['split'] for p in pairs))}")
+    print(f"so_dup_test: {len(so_q)} queries against {len(so_hist)} originals "
+          f"({n_used} originals are correct answers), dropped {so_drop2}, "
+          f"{sum(h['has_error_block'] for h in so_hist)} originals with an error block")
     for n, eps in [("train_dev", train), ("test_user", test), ("real", real)]:
         print(f"{n}: {len(eps)}, split {dict(Counter(e['split'] for e in eps))}, other={sum(e['category'] == 'other' for e in eps)}")
 
