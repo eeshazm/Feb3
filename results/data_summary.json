@@ -1,0 +1,151 @@
+{
+ "datasets": {
+  "Stack Overflow (train)": {
+   "records": 1065,
+   "split": {
+    "train": 943,
+    "val": 122
+   },
+   "lang": {
+    "python": 578,
+    "cpp": 294,
+    "c": 166,
+    "cuda": 27
+   },
+   "category": {
+    "c_memory": 219,
+    "c_build_arith": 269,
+    "py_env": 179,
+    "py_runtime": 389,
+    "other": 9
+   },
+   "root_causes": 0,
+   "median_error_chars": 336,
+   "with_context": 0
+  },
+  "Generated: training dev": {
+   "records": 264,
+   "split": {
+    "train": 211,
+    "val": 53
+   },
+   "lang": {
+    "c": 120,
+    "python": 144
+   },
+   "category": {
+    "c_build_arith": 36,
+    "py_runtime": 96,
+    "c_memory": 84,
+    "py_env": 48
+   },
+   "root_causes": 22,
+   "median_error_chars": 199,
+   "with_context": 264
+  },
+  "Generated: test user": {
+   "records": 264,
+   "split": {
+    "test": 264
+   },
+   "lang": {
+    "python": 144,
+    "c": 120
+   },
+   "category": {
+    "py_runtime": 96,
+    "c_memory": 84,
+    "c_build_arith": 36,
+    "py_env": 48
+   },
+   "root_causes": 22,
+   "median_error_chars": 196,
+   "with_context": 264
+  },
+  "Real replay, macOS (test)": {
+   "records": 132,
+   "split": {
+    "test": 132
+   },
+   "lang": {
+    "python": 72,
+    "c": 60
+   },
+   "category": {
+    "py_env": 24,
+    "c_build_arith": 18,
+    "py_runtime": 48,
+    "c_memory": 42
+   },
+   "root_causes": 22,
+   "median_error_chars": 205,
+   "with_context": 132
+  }
+ },
+ "so_pairs": {
+  "total": 2434,
+  "split": {
+   "train": 2191,
+   "val": 243
+  }
+ },
+ "lookalikes_test_user": [
+  [
+   "Aborted (core dumped)",
+   [
+    "c_big_stack_array",
+    "c_div_zero",
+    "c_double_free",
+    "c_null_deref",
+    "c_off_by_one",
+    "c_use_after_free"
+   ]
+  ],
+  [
+   "Segmentation fault (core dumped)",
+   [
+    "c_big_stack_array",
+    "c_null_deref",
+    "c_stack_overflow"
+   ]
+  ],
+  [
+   "IndexError: list index out of range",
+   [
+    "py_empty_list",
+    "py_index_off_by_one"
+   ]
+  ]
+ ],
+ "lookalikes_real": [
+  [
+   "zsh: abort",
+   [
+    "c_big_stack_array",
+    "c_div_zero",
+    "c_double_free",
+    "c_null_deref",
+    "c_off_by_one",
+    "c_stack_overflow",
+    "c_use_after_free"
+   ]
+  ],
+  [
+   "zsh: segmentation fault",
+   [
+    "c_big_stack_array",
+    "c_null_deref",
+    "c_stack_overflow"
+   ]
+  ],
+  [
+   "IndexError: list index out of range",
+   [
+    "py_empty_list",
+    "py_index_off_by_one"
+   ]
+  ]
+ ],
+ "lookalike_share_test_user": 0.379,
+ "lookalike_share_real_replay": 0.386
+}

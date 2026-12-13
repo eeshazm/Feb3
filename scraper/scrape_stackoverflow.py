@@ -30,13 +30,16 @@ ERROR_TYPES = [
     ("bus_error",            r"bus error|SIGBUS"),
     ("trace_trap",           r"trace trap|Trace/BPT trap|SIGTRAP"),
     ("gdb_bad_access",       r"Cannot access memory at address"),
+    ("memcheck",             r"UNADDRESSABLE ACCESS|access violations?|Invalid (read|write) of size"),
     ("cuda_error",           r"CUDA error|illegal memory access|cudaError"),
-    ("linker_undefined_ref", r"undefined reference|unresolved external"),
+    ("linker_undefined_ref", r"undefined reference|unresolved external|Undefined symbols|first referenced"),
+    ("linker_other",         r"LNK\d{4}|multiple definition of"),
     ("implicit_decl",        r"implicit declaration|was not declared in this scope|call to undeclared function"),
     ("missing_header",       r"fatal error: \S+\.(h|hpp|cuh): No such file"),
     ("c_type_mismatch",      r"incompatible pointer type|incompatible types?"),
     ("py_ModuleNotFound",    r"ModuleNotFoundError|No module named"),
     ("py_ImportName",        r"ImportError: cannot import name"),
+    ("py_ImportError",       r"ImportError"),
     ("py_KeyError",          r"KeyError"),
     ("py_IndexError",        r"IndexError"),
     ("py_TypeError",         r"TypeError"),
@@ -47,9 +50,9 @@ ERROR_TYPES = [
     ("asan_other",           r"AddressSanitizer"),
     ("gdb_backtrace",        r"(?m)^#\d+\s+0x[0-9a-f]+ in "),
     ("cuda_oom",             r"CUDA out of memory"),
-    ("c_compile_error",      r"(?m)(^|: )(fatal )?error: "),
+    ("c_compile_error",      r"(?m)(^|: )(fatal )?error\s*:"),
     ("c_compile_warning",    r"(?m)(^|: )warning: "),
-    ("py_other_exception",   r"(?m)^\w+(Error|Exception): "),
+    ("py_other_exception",   r"(?m)^\s*[\w.]+(Error|Exception): "),
 ]
 CATEGORY = {
     "asan_heap_overflow": "c_memory", "asan_stack_overflow": "c_memory", "asan_use_after_free": "c_memory",
@@ -64,6 +67,7 @@ CATEGORY = {
     "cuda_oom": "py_runtime", "c_compile_error": "c_build_arith",
     "c_compile_warning": "c_build_arith", "py_other_exception": "py_runtime",
     "bus_error": "c_memory", "trace_trap": "c_memory",
+    "linker_other": "c_build_arith", "memcheck": "c_memory", "py_ImportError": "py_env",
 }
 TARGET_LANGS = ("c", "cpp", "cuda", "python")
 ERROR_RE = re.compile(r"^\s*(Traceback \(most recent call last\)|[\w.]*(Error|Exception)\b|(\S+:\d+(:\d+)?: )?(fatal )?(error|warning)\b|"
