@@ -6,3 +6,6 @@ scikit-learn
 rank_bm25
 tqdm
 matplotlib
+torch
+sentence-transformers==3.4.1
+transformers<5

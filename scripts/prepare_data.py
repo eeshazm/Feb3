@@ -78,7 +78,7 @@ def so_as_episode(eid, cause, lang, title, error, code, text, fix_desc="", fix_c
                     has_error_block=len((error or "").strip()) >= 15, timestamp="", split="test"))
 
 
-def process_so_dup(split, require_error_block):
+def process_so_dup(split, require_error_block, exclude=()):
     origs = {o["id"]: o for o in read(RAW / "so_originals.jsonl")}
     pairs = [p for p in read(RAW / "so_duplicate_pairs.jsonl") if split_of(p["orig_id"]) == split and p["orig_id"] in origs]
     drop = Counter()
@@ -89,6 +89,7 @@ def process_so_dup(split, require_error_block):
         if require_error_block and len((p["dup_error_text"] or "").strip()) < 15:
             drop["query_without_error_block"] += 1; continue
         if p["dup_id"] in seen: drop["duplicate_query"] += 1; continue
+        if f"sodup{p['dup_id']}" in exclude: drop["also_in_test"] += 1; continue
         seen.add(p["dup_id"])
         queries.append(so_as_episode(f"sodup{p['dup_id']}", f"so{p['orig_id']}", get_lang([p["tag"]], ""), p["dup_title"],
                                      p["dup_error_text"], p["dup_code"], p["dup_text"]))
@@ -118,8 +119,16 @@ def main():
     train = process_episodes("episodes_train_dev.jsonl", "generated_train", val_frac=0.2)
     test = process_episodes("episodes_test_user.jsonl", "generated_test")
     real = process_episodes("episodes_real.jsonl", "replay")
-    so_hist, so_q, so_drop2, n_used = process_so_dup("val", require_error_block=True)
-    tr_hist, tr_q, tr_drop, _ = process_so_dup("train", require_error_block=False)
+    frozen = OUT / "so_dup_test_frozen.jsonl"
+    if frozen.exists():
+        rows = read(frozen)
+        so_hist = [r for r in rows if r["role"] == "history"]
+        so_q = [r for r in rows if r["role"] == "query"]
+        so_drop2, n_used = {"frozen": len(so_q)}, len({q["root_cause"] for q in so_q})
+        write(OUT / "so_dup_test.jsonl", rows)
+    else:
+        so_hist, so_q, so_drop2, n_used = process_so_dup("val", require_error_block=True)
+    tr_hist, tr_q, tr_drop, _ = process_so_dup("train", require_error_block=True, exclude={q["id"] for q in so_q})
     print(f"so_dup_train: {len(tr_q)} duplicate questions, {len(tr_hist)} originals, dropped {tr_drop}")
     print(f"so_episodes: {len(so)} kept, dropped {so_drop}")
     print(f"  split {dict(Counter(e['split'] for e in so))}")

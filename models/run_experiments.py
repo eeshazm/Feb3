@@ -1,4 +1,4 @@
-import json, random, re, sys, warnings
+import json, pickle, random, re, sys, warnings
 from collections import defaultdict
 from pathlib import Path
 
@@ -44,7 +44,9 @@ def draw_history(pool, k, seed):
 
 
 def main():
-    train = [e for e in load("episodes_train_dev.jsonl") if e["split"] == "train"]
+    held_out = set(sorted({e["root_cause"] for e in load("episodes_test_user.jsonl")})[::4])
+    print("held-out causes (never trained on):", sorted(held_out))
+    train = [e for e in load("episodes_train_dev.jsonl") if e["split"] == "train" and e["root_cause"] not in held_out]
     so_train = load("so_dup_train.jsonl")
     so_q = [e for e in so_train if e["role"] == "query"]
     so_c = [e for e in so_train if e["role"] == "history"]
@@ -57,6 +59,10 @@ def main():
         fm = FeatureMatcher(**kw).fit(train, so_q, so_c)
         models[name] = fm.scores
         print(f"trained {name} on {fm.n_pairs} pairs: {fm.weights()}")
+        ckpt = ROOT / "checkpoints"; ckpt.mkdir(exist_ok=True)
+        slug = name.lower().replace("f ", "", 1).replace(",", "").replace(" ", "_")
+        with open(ckpt / f"feature_matcher_{slug}.pkl", "wb") as f:
+            pickle.dump(fm, f)
 
     results, draws_log = [], {}
     pooled, pooled_ids = defaultdict(list), []
@@ -70,8 +76,9 @@ def main():
             print(f"{set_name}: no answerable queries, skipped")
             continue
         look = lookalike_mask(eps, queries)
+        unseen = np.array([q["root_cause"] in held_out for q in queries])
         print(f"{set_name}: {len(pool)} in history pool, {len(queries)} queries "
-              f"({dropped} dropped: bug never seen before), {int(look.sum())} look-alike")
+              f"({dropped} dropped: bug never seen before), {int(look.sum())} look-alike, {int(unseen.sum())} from held-out causes")
         for k in KS:
             per_model = defaultdict(list)
             first_draw = {}
@@ -83,6 +90,8 @@ def main():
                     assert not np.isnan(S).any(), f"NaN scores from {mname}"
                     m, correct = rank_metrics(S, queries, hist)
                     m["lookalike_top1"] = float(correct[look].mean()) if look.any() else None
+                    m["seen_top1"] = float(correct[~unseen].mean()) if (~unseen).any() else None
+                    m["unseen_top1"] = float(correct[unseen].mean()) if unseen.any() else None
                     per_model[mname].append(m)
                     if d == 0:
                         first_draw[mname] = correct
@@ -91,15 +100,17 @@ def main():
                 for mname, c in first_draw.items():
                     pooled[mname].extend(bool(x) for x in c)
             for mname, runs in per_model.items():
-                row = dict(test_set=set_name, k=k, model=mname, n_queries=len(queries), n_lookalike=int(look.sum()))
-                for key in ["top1", "recall@3", "mrr", "lookalike_top1"]:
+                row = dict(test_set=set_name, k=k, model=mname, n_queries=len(queries), n_lookalike=int(look.sum()),
+                           n_unseen=int(unseen.sum()))
+                for key in ["top1", "recall@3", "mrr", "lookalike_top1", "seen_top1", "unseen_top1"]:
                     vals = [r[key] for r in runs if r[key] is not None]
-                    row[key], row[key + "_sd"] = float(np.mean(vals)), float(np.std(vals))
+                    row[key], row[key + "_sd"] = (float(np.mean(vals)), float(np.std(vals))) if vals else (float("nan"), float("nan"))
                 row["mcnemar_vs_B1"] = mcnemar(first_draw["B1 TF-IDF (error)"], first_draw[mname])
                 row["mcnemar_vs_B2"] = mcnemar(first_draw["B2 TF-IDF (error+code)"], first_draw[mname])
                 results.append(row)
                 print(f"{set_name:9s} k={k} {mname:24s} top1={row['top1']:.3f}±{row['top1_sd']:.3f} "
-                      f"R@3={row['recall@3']:.3f} MRR={row['mrr']:.3f} lookalike={row['lookalike_top1']:.3f} "
+                      f"R@3={row['recall@3']:.3f} lookalike={row['lookalike_top1']:.3f} "
+                      f"seen={row['seen_top1']:.3f} unseen={row['unseen_top1']:.3f} "
                       f"| vs B1 p={row['mcnemar_vs_B1']['p']:.2g}")
 
     so = load("so_dup_test.jsonl")

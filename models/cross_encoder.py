@@ -2,6 +2,7 @@ import argparse, json, random, sys
 from pathlib import Path
 
 import numpy as np
+from scipy.stats import rankdata
 from sentence_transformers import CrossEncoder, InputExample
 from torch.utils.data import DataLoader
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -47,6 +48,10 @@ def score_matrix(model, queries, hist, batch_size=128):
     return np.asarray(model.predict(pairs, batch_size=batch_size, show_progress_bar=False)).reshape(len(queries), len(hist))
 
 
+def hybrid(n_scores, b2_scores):
+    return rankdata(n_scores, axis=1) + rankdata(b2_scores, axis=1)
+
+
 class ValTop1:
     """Early stopping: top-1 of held-out training-developer episodes against the training episodes."""
     def __init__(self, val, train):
@@ -66,7 +71,9 @@ def main():
     a = ap.parse_args()
     rng = random.Random(0)
 
-    dev = load("episodes_train_dev.jsonl")
+    held_out = set(sorted({e["root_cause"] for e in load("episodes_test_user.jsonl")})[::4])
+    print("held-out causes (never trained on):", sorted(held_out))
+    dev = [e for e in load("episodes_train_dev.jsonl") if e["root_cause"] not in held_out]
     train = [e for e in dev if e["split"] == "train"]
     val = [e for e in dev if e["split"] == "val"]
     so = load("so_dup_train.jsonl")
@@ -82,8 +89,10 @@ def main():
               output_path=save_dir, save_best_model=True, use_amp=True, show_progress_bar=True)
     model = CrossEncoder(save_dir, num_labels=1, max_length=512)
 
+    names = [a.name, f"{a.name} + B2 hybrid"]
     draws = json.load(open(OUT / "draws.json"))
-    results, pooled, pooled_ids = [], [], []
+    results, pooled_ids = [], []
+    pooled = {n: [] for n in names}
     for set_name, fname in TEST_SETS.items():
         eps = load(fname)
         pool, queries = temporal_split(eps)
@@ -92,58 +101,70 @@ def main():
         if not queries:
             continue
         look = lookalike_mask(eps, queries)
+        unseen = np.array([q["root_cause"] in held_out for q in queries])
         col = {e["id"]: j for j, e in enumerate(pool)}
         full = score_matrix(model, queries, pool)
         for k in KS:
-            runs = []
+            runs, first = {n: [] for n in names}, {}
             for d in range(DRAWS):
                 idx = [col[i] for i in draws[f"{set_name}/k{k}/d{d}"]]
                 hist = [pool[j] for j in idx]
-                m, correct = rank_metrics(full[:, idx], queries, hist)
-                m["lookalike_top1"] = float(correct[look].mean()) if look.any() else None
-                runs.append(m)
+                b2_scores = tfidf_scores(hist, queries, "error+code")
+                scores = {names[0]: full[:, idx], names[1]: hybrid(full[:, idx], b2_scores)}
+                for n, S in scores.items():
+                    m, correct = rank_metrics(S, queries, hist)
+                    m["lookalike_top1"] = float(correct[look].mean()) if look.any() else None
+                    m["seen_top1"] = float(correct[~unseen].mean()) if (~unseen).any() else None
+                    m["unseen_top1"] = float(correct[unseen].mean()) if unseen.any() else None
+                    runs[n].append(m)
+                    if d == 0:
+                        first[n] = correct
                 if d == 0:
-                    first = correct
                     b1 = rank_metrics(tfidf_scores(hist, queries, "error"), queries, hist)[1]
-                    b2 = rank_metrics(tfidf_scores(hist, queries, "error+code"), queries, hist)[1]
-            row = dict(test_set=set_name, k=k, model=a.name, n_queries=len(queries))
-            for key in ["top1", "recall@3", "mrr", "lookalike_top1"]:
-                vals = [r[key] for r in runs if r[key] is not None]
-                row[key], row[key + "_sd"] = float(np.mean(vals)), float(np.std(vals))
-            row["mcnemar_vs_B1"], row["mcnemar_vs_B2"] = mcnemar(b1, first), mcnemar(b2, first)
-            results.append(row)
-            print(f"{set_name:9s} k={k} {a.name} top1={row['top1']:.3f}±{row['top1_sd']:.3f} R@3={row['recall@3']:.3f} "
-                  f"lookalike={row['lookalike_top1']:.3f} | vs B1 p={row['mcnemar_vs_B1']['p']:.2g} "
-                  f"| vs B2 p={row['mcnemar_vs_B2']['p']:.2g}")
+                    b2 = rank_metrics(b2_scores, queries, hist)[1]
+            for n in names:
+                row = dict(test_set=set_name, k=k, model=n, n_queries=len(queries), n_unseen=int(unseen.sum()))
+                for key in ["top1", "recall@3", "mrr", "lookalike_top1", "seen_top1", "unseen_top1"]:
+                    vals = [r[key] for r in runs[n] if r[key] is not None]
+                    row[key], row[key + "_sd"] = (float(np.mean(vals)), float(np.std(vals))) if vals else (float("nan"), float("nan"))
+                row["mcnemar_vs_B1"], row["mcnemar_vs_B2"] = mcnemar(b1, first[n]), mcnemar(b2, first[n])
+                results.append(row)
+                print(f"{set_name:9s} k={k} {n:34s} top1={row['top1']:.3f}±{row['top1_sd']:.3f} R@3={row['recall@3']:.3f} "
+                      f"lookalike={row['lookalike_top1']:.3f} seen={row['seen_top1']:.3f} unseen={row['unseen_top1']:.3f} "
+                      f"| vs B1 p={row['mcnemar_vs_B1']['p']:.2g} | vs B2 p={row['mcnemar_vs_B2']['p']:.2g}")
+                if k == 1:
+                    pooled[n] += [bool(x) for x in first[n]]
             if k == 1:
-                pooled += [bool(x) for x in first]
                 pooled_ids += [f"{set_name}/{q['id']}" for q in queries]
 
     so_test = load("so_dup_test.jsonl")
     hist = [e for e in so_test if e["role"] == "history"]
     qs = [e for e in so_test if e["role"] == "query"]
-    m, correct = rank_metrics(score_matrix(model, qs, hist), qs, hist)
+    n_scores, b2_scores = score_matrix(model, qs, hist), tfidf_scores(hist, qs, "error+code")
     b1 = rank_metrics(tfidf_scores(hist, qs, "error"), qs, hist)[1]
-    b2 = rank_metrics(tfidf_scores(hist, qs, "error+code"), qs, hist)[1]
-    row = dict(test_set="so_duplicates", k=None, model=a.name, n_queries=len(qs), **m,
-               mcnemar_vs_B1=mcnemar(b1, correct), mcnemar_vs_B2=mcnemar(b2, correct))
-    results.append(row)
-    print(f"so_duplicates {a.name} top1={m['top1']:.3f} R@3={m['recall@3']:.3f} | vs B1 p={row['mcnemar_vs_B1']['p']:.2g} "
-          f"| vs B2 p={row['mcnemar_vs_B2']['p']:.2g}")
-    pooled += [bool(x) for x in correct]
+    b2 = rank_metrics(b2_scores, qs, hist)[1]
+    for n, S in {names[0]: n_scores, names[1]: hybrid(n_scores, b2_scores)}.items():
+        m, correct = rank_metrics(S, qs, hist)
+        row = dict(test_set="so_duplicates", k=None, model=n, n_queries=len(qs), **m,
+                   mcnemar_vs_B1=mcnemar(b1, correct), mcnemar_vs_B2=mcnemar(b2, correct))
+        results.append(row)
+        print(f"so_duplicates {n:34s} top1={m['top1']:.3f} R@3={m['recall@3']:.3f} | vs B1 p={row['mcnemar_vs_B1']['p']:.2g} "
+              f"| vs B2 p={row['mcnemar_vs_B2']['p']:.2g}")
+        pooled[n] += [bool(x) for x in correct]
     pooled_ids += [f"so_duplicates/{q['id']}" for q in qs]
 
     prev = json.load(open(OUT / "per_query_k1.json"))
     assert prev["query_ids"] == pooled_ids, "query order differs from run_experiments.py"
-    print(f"\npooled ({len(pooled)} queries): {a.name} top1={np.mean(pooled):.3f}")
-    for other, c in prev["correct"].items():
-        print(f"  vs {other:24s} top1={np.mean(c):.3f} | McNemar p={mcnemar(c, pooled)['p']:.2g}")
-    results.append(dict(test_set="pooled", k=1, model=a.name, n_queries=len(pooled), top1=float(np.mean(pooled)),
-                        mcnemar_vs=dict((o, mcnemar(c, pooled)) for o, c in prev["correct"].items())))
+    for n in names:
+        print(f"\npooled ({len(pooled[n])} queries): {n} top1={np.mean(pooled[n]):.3f}")
+        for other, c in prev["correct"].items():
+            print(f"  vs {other:24s} top1={np.mean(c):.3f} | McNemar p={mcnemar(c, pooled[n])['p']:.2g}")
+        results.append(dict(test_set="pooled", k=1, model=n, n_queries=len(pooled[n]), top1=float(np.mean(pooled[n])),
+                            mcnemar_vs=dict((o, mcnemar(c, pooled[n])) for o, c in prev["correct"].items())))
 
     tag = a.model.split("/")[-1]
     json.dump(results, open(OUT / f"neural_results_{tag}.json", "w"), indent=1, default=float)
-    json.dump(dict(query_ids=pooled_ids, correct={a.name: pooled}), open(OUT / f"per_query_k1_{tag}.json", "w"))
+    json.dump(dict(query_ids=pooled_ids, correct=pooled), open(OUT / f"per_query_k1_{tag}.json", "w"))
     print(f"saved results/neural_results_{tag}.json")
 
 

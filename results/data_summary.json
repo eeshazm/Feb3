@@ -1,26 +1,26 @@
 {
  "datasets": {
   "Stack Overflow (train)": {
-   "records": 1065,
+   "records": 3737,
    "split": {
-    "train": 943,
-    "val": 122
+    "train": 3367,
+    "val": 370
    },
    "lang": {
-    "python": 578,
-    "cpp": 294,
-    "c": 166,
-    "cuda": 27
+    "python": 2177,
+    "cpp": 894,
+    "c": 542,
+    "cuda": 124
    },
    "category": {
-    "c_memory": 219,
-    "c_build_arith": 269,
-    "py_env": 179,
-    "py_runtime": 389,
-    "other": 9
+    "c_memory": 617,
+    "c_build_arith": 942,
+    "py_env": 644,
+    "py_runtime": 1438,
+    "other": 96
    },
    "root_causes": 0,
-   "median_error_chars": 336,
+   "median_error_chars": 335,
    "with_context": 0
   },
   "Generated: training dev": {
@@ -82,33 +82,34 @@
    "with_context": 132
   },
   "SO duplicates (test)": {
-   "records": 214,
+   "records": 426,
    "split": {
-    "test": 214
+    "test": 426
    },
    "lang": {
-    "python": 106,
-    "cpp": 48,
-    "c": 39,
-    "cuda": 21
+    "python": 160,
+    "cpp": 77,
+    "c": 75,
+    "cuda": 66,
+    "unknown": 48
    },
    "category": {
-    "other": 139,
-    "c_build_arith": 23,
-    "c_memory": 12,
-    "py_runtime": 27,
-    "py_env": 13
+    "other": 293,
+    "c_build_arith": 40,
+    "c_memory": 31,
+    "py_runtime": 48,
+    "py_env": 14
    },
-   "root_causes": 169,
-   "median_error_chars": 403,
+   "root_causes": 346,
+   "median_error_chars": 377,
    "with_context": 0
   }
  },
  "so_pairs": {
-  "total": 2434,
+  "total": 8444,
   "split": {
-   "train": 2191,
-   "val": 243
+   "train": 7576,
+   "val": 868
   }
  },
  "lookalikes_test_user": [
