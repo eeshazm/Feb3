@@ -61,14 +61,38 @@ def training_pairs(F, eps, neg_per_pos=3, hard=True, seed=0):
         y += [1] * len(pos) + [0] * len(chosen)
     return np.array(X), np.array(y)
 
+def query_candidate_pairs(queries, cands, neg_per_pos=3, hard=True, seed=0):
+    rng = random.Random(seed)
+    F = pair_features(queries, cands, fit_on=queries + cands)
+    cand_cause = [c["root_cause"] for c in cands]
+    X, y = [], []
+    for i, q in enumerate(queries):
+        pos = [j for j, c in enumerate(cand_cause) if c == q["root_cause"]]
+        neg = [j for j, c in enumerate(cand_cause) if c != q["root_cause"]]
+        if not pos:
+            continue
+        n_neg = min(len(neg), neg_per_pos * len(pos))
+        if hard:
+            hardest = sorted(neg, key=lambda j: -F[i, j, 0])[: n_neg // 2]
+            rest = list(set(neg) - set(hardest))
+            chosen = hardest + rng.sample(rest, n_neg - len(hardest))
+        else:
+            chosen = rng.sample(neg, n_neg)
+        X += [F[i, j] for j in pos] + [F[i, j] for j in chosen]
+        y += [1] * len(pos) + [0] * len(chosen)
+    return np.array(X), np.array(y)
 
 class FeatureMatcher:
     def __init__(self, model="logreg", hard=True, C=1.0):
         self.model, self.hard, self.C = model, hard, C
 
-    def fit(self, train_eps):
+    def fit(self, train_eps, so_queries=None, so_cands=None):
         F = pair_features(train_eps, train_eps, fit_on=train_eps)
         X, y = training_pairs(F, train_eps, hard=self.hard)
+        if so_queries:
+            Xs, ys = query_candidate_pairs(so_queries, so_cands, hard=self.hard)
+            X, y = np.vstack([X, Xs]), np.concatenate([y, ys])
+        self.n_pairs = len(y)
         self.scaler = StandardScaler().fit(X)
         if self.model == "logreg":
             clf = LogisticRegression(C=self.C, max_iter=2000)

@@ -80,6 +80,28 @@
    "root_causes": 22,
    "median_error_chars": 205,
    "with_context": 132
+  },
+  "SO duplicates (test)": {
+   "records": 214,
+   "split": {
+    "test": 214
+   },
+   "lang": {
+    "python": 106,
+    "cpp": 48,
+    "c": 39,
+    "cuda": 21
+   },
+   "category": {
+    "other": 139,
+    "c_build_arith": 23,
+    "c_memory": 12,
+    "py_runtime": 27,
+    "py_env": 13
+   },
+   "root_causes": 169,
+   "median_error_chars": 403,
+   "with_context": 0
   }
  },
  "so_pairs": {

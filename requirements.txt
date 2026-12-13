@@ -5,3 +5,4 @@ scipy
 scikit-learn
 rank_bm25
 tqdm
+matplotlib

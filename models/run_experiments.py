@@ -45,23 +45,30 @@ def draw_history(pool, k, seed):
 
 def main():
     train = [e for e in load("episodes_train_dev.jsonl") if e["split"] == "train"]
+    so_train = load("so_dup_train.jsonl")
+    so_q = [e for e in so_train if e["role"] == "query"]
+    so_c = [e for e in so_train if e["role"] == "history"]
     models = {
         "B1 TF-IDF (error)": lambda h, q: tfidf_scores(h, q, "error"),
         "B2 TF-IDF (error+code)": lambda h, q: tfidf_scores(h, q, "error+code"),
     }
     for name, kw in [("F logreg", dict(model="logreg")), ("F logreg, random negs", dict(model="logreg", hard=False)),
                      ("F random forest", dict(model="forest")), ("F gradient boosting", dict(model="gbm"))]:
-        fm = FeatureMatcher(**kw).fit(train)
+        fm = FeatureMatcher(**kw).fit(train, so_q, so_c)
         models[name] = fm.scores
-        print(f"trained {name}: {fm.weights()}")
+        print(f"trained {name} on {fm.n_pairs} pairs: {fm.weights()}")
 
     results, draws_log = [], {}
+    pooled, pooled_ids = defaultdict(list), []
     for set_name, fname in TEST_SETS.items():
         eps = load(fname)
         pool, queries = temporal_split(eps)
         pool_causes = {e["root_cause"] for e in pool}
         dropped = sum(q["root_cause"] not in pool_causes for q in queries)
         queries = [q for q in queries if q["root_cause"] in pool_causes]
+        if not queries:
+            print(f"{set_name}: no answerable queries, skipped")
+            continue
         look = lookalike_mask(eps, queries)
         print(f"{set_name}: {len(pool)} in history pool, {len(queries)} queries "
               f"({dropped} dropped: bug never seen before), {int(look.sum())} look-alike")
@@ -79,6 +86,10 @@ def main():
                     per_model[mname].append(m)
                     if d == 0:
                         first_draw[mname] = correct
+            if k == 1:
+                pooled_ids.extend(f"{set_name}/{q['id']}" for q in queries)
+                for mname, c in first_draw.items():
+                    pooled[mname].extend(bool(x) for x in c)
             for mname, runs in per_model.items():
                 row = dict(test_set=set_name, k=k, model=mname, n_queries=len(queries), n_lookalike=int(look.sum()))
                 for key in ["top1", "recall@3", "mrr", "lookalike_top1"]:
@@ -91,7 +102,32 @@ def main():
                       f"R@3={row['recall@3']:.3f} MRR={row['mrr']:.3f} lookalike={row['lookalike_top1']:.3f} "
                       f"| vs B1 p={row['mcnemar_vs_B1']['p']:.2g}")
 
+    so = load("so_dup_test.jsonl")
+    hist = [e for e in so if e["role"] == "history"]
+    qs = [e for e in so if e["role"] == "query"]
+    print(f"so_duplicates: {len(qs)} queries against {len(hist)} originals")
+    correct = {}
+    for mname, score_fn in models.items():
+        m, correct[mname] = rank_metrics(score_fn(hist, qs), qs, hist)
+        row = dict(test_set="so_duplicates", k=None, model=mname, n_queries=len(qs), **m,
+                   mcnemar_vs_B1=mcnemar(correct["B1 TF-IDF (error)"], correct[mname]))
+        results.append(row)
+        pooled[mname].extend(bool(x) for x in correct[mname])
+        print(f"so_duplicates {mname:24s} top1={m['top1']:.3f} R@3={m['recall@3']:.3f} "
+              f"MRR={m['mrr']:.3f} | vs B1 p={row['mcnemar_vs_B1']['p']:.2g}")
+    pooled_ids.extend(f"so_duplicates/{q['id']}" for q in qs)
+
+    print(f"\nall test sets pooled (k=1 first draw + SO): {len(pooled_ids)} queries")
+    for mname, c in pooled.items():
+        row = dict(test_set="pooled", k=1, model=mname, n_queries=len(c), top1=float(np.mean(c)),
+                   mcnemar_vs_B1=mcnemar(pooled["B1 TF-IDF (error)"], c),
+                   mcnemar_vs_B2=mcnemar(pooled["B2 TF-IDF (error+code)"], c))
+        results.append(row)
+        print(f"pooled {mname:24s} top1={row['top1']:.3f} | vs B1 p={row['mcnemar_vs_B1']['p']:.2g} "
+              f"| vs B2 p={row['mcnemar_vs_B2']['p']:.2g}")
+
     OUT.mkdir(exist_ok=True)
+    json.dump(dict(query_ids=pooled_ids, correct=pooled), open(OUT / "per_query_k1.json", "w"))
     json.dump(results, open(OUT / "matching_results.json", "w"), indent=1, default=float)
     json.dump(draws_log, open(OUT / "draws.json", "w"))
     plot(results)

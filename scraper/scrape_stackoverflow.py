@@ -9,6 +9,7 @@ KEY = os.environ.get("SE_KEY")
 OUT_DIR = "data/raw"
 Q_PATH = f"{OUT_DIR}/so_questions.jsonl"
 D_PATH = f"{OUT_DIR}/so_duplicate_pairs.jsonl"
+O_PATH = f"{OUT_DIR}/so_originals.jsonl"
 
 DEFAULT_TAGS = ["segmentation-fault", "c", "c++", "cuda", "malloc", "valgrind",
                 "address-sanitizer", "linker-errors", "undefined-reference",
@@ -197,6 +198,28 @@ def scrape_duplicates(tag, page, flt):
                               url=q["link"], license="CC BY-SA 4.0"))
     return pairs, d
 
+def fetch_originals(flt):
+    ids = sorted({json.loads(l)["orig_id"] for l in open(D_PATH)})
+    done = load_seen(O_PATH, "id")
+    todo = [i for i in ids if i not in done]
+    with open(O_PATH, "a") as f:
+        for b in range(0, len(todo), 100):
+            batch = todo[b:b + 100]
+            d = call(f"/questions/{';'.join(map(str, batch))}", filter=flt, pagesize=100)
+            answers = fetch_answers(batch, flt)
+            for q in d["items"]:
+                code, errors, prose = split_blocks(q.get("body"))
+                ans = answers.get(q["question_id"], [])
+                fix = next((a for a in ans if a.get("is_accepted")), None) or (ans[0] if ans else None)
+                fix_code = split_blocks(fix["body"])[0] if fix else []
+                f.write(json.dumps(dict(
+                    id=q["question_id"], url=q["link"], title=html.unescape(q["title"]), tags=q["tags"],
+                    lang=get_lang(q["tags"], ""), code="\n\n".join(code)[:4000],
+                    error_text="\n\n".join(errors)[:4000], question_text=prose[:3000],
+                    fix_text=html_to_text(fix["body"])[:4000] if fix else "",
+                    fix_code="\n\n".join(fix_code)[:4000], license="CC BY-SA 4.0")) + "\n")
+            print(f"originals {min(b + 100, len(todo))}/{len(todo)} | quota left {d.get('quota_remaining')}")
+
 def load_seen(path, key):
     if not os.path.exists(path):
         return set()
@@ -209,11 +232,16 @@ def main():
     ap.add_argument("--pages", type=int, default=3, help="pages of 100 per tag")
     ap.add_argument("--no-dups", action="store_true")
     ap.add_argument("--body")
+    ap.add_argument("--fetch-originals", action="store_true")
+    
     args = ap.parse_args()
     os.makedirs(OUT_DIR, exist_ok=True)
     if not KEY:
         print("warning: SE_KEY not set -> ~300 requests/day")
     flt = make_filter()
+    if args.fetch_originals:
+        fetch_originals(flt)
+        return
     seen_q = load_seen(Q_PATH, "id")
     seen_pairs = {(p["dup_id"], p["orig_id"]) for p in map(json.loads, open(D_PATH))} if os.path.exists(D_PATH) else set()
     stats = Counter()
