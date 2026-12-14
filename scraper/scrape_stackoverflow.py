@@ -230,10 +230,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tags", nargs="+", default=DEFAULT_TAGS)
     ap.add_argument("--pages", type=int, default=3, help="pages of 100 per tag")
+    ap.add_argument("--start-page", type=int, default=1)
     ap.add_argument("--no-dups", action="store_true")
     ap.add_argument("--body")
     ap.add_argument("--fetch-originals", action="store_true")
-    
+
     args = ap.parse_args()
     os.makedirs(OUT_DIR, exist_ok=True)
     if not KEY:
@@ -247,7 +248,7 @@ def main():
     stats = Counter()
     with open(Q_PATH, "a") as fq, open(D_PATH, "a") as fd:
         for tag in args.tags:
-            for page in range(1, args.pages + 1):
+            for page in range(args.start_page, args.start_page + args.pages):
                 recs, d = scrape_questions(tag, page, flt, seen_q, args.body)
                 for r in recs:
                     fq.write(json.dumps(r) + "\n"); seen_q.add(r["id"])
